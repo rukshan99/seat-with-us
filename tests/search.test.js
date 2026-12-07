@@ -124,9 +124,18 @@ describe('real guest lists', () => {
     }
   });
 
+  test('every guest can find themselves without typing their title', () => {
+    for (const { guest } of wedding) {
+      const typed = guest.name.replace(/^(?:mr|mrs|miss|ms)\.?\s*(?:&\s*(?:mr|mrs|miss|ms)\.?\s*)?/i, '');
+      const found = search(wedding, typed, { limit: 10 }).map((r) => r.guest);
+      assert.ok(found.includes(guest), `wedding: "${typed}" does not find "${guest.name}"`);
+    }
+  });
+
   test('common lookups land on the right person', () => {
-    assert.equal(top(wedding, 'achini'), 'Achini Nanayakkara');
-    assert.equal(top(wedding, 'swarna'), 'Swarna Akka');
+    assert.equal(top(wedding, 'iraj'), 'Mr. Iraj Gunathilaka');
+    assert.equal(top(wedding, 'rasangi'), 'Mr. Damith & Rasangi & Family');
+    assert.equal(top(wedding, 'kinsley croos'), 'Mr. & Mrs. Kinsley Croos');
     assert.equal(top(homecoming, 'kasun'), 'Kasun Perera');
     assert.equal(search(homecoming, 'kasun perera').filter((r) => r.guest.name === 'Kasun Perera').length, 2);
   });
