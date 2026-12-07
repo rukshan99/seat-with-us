@@ -10,6 +10,8 @@
  *   print/<event>-qr.png       3000 px, for a designer to drop into the invitation
  *   print/<event>-sign.svg     A6 table/entrance sign, vector (best for a print shop)
  *   print/<event>-sign.png     the same sign at 300 dpi
+ *   print/<event>-poster.svg   entrance poster, vector, prints at A3, A2 or A1
+ *   print/<event>-poster.png   the same poster at A3, 300 dpi
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -109,6 +111,55 @@ async function sign(key, url) {
   );
 }
 
+/* ---------- Entrance poster: ISO A proportions, drawn in tenths of a mm at A3 ----------
+ * Every A size has the same proportions, so this one vector file prints sharp
+ * at A3, A2 or A1. At an entrance people read it from a few metres away, so the
+ * hierarchy is flipped from the small sign: what to do ("Find your table") and
+ * the code come first; the names only confirm it's the right celebration.
+ * The code is 170 mm wide at A3 (240 mm at A2): phones scan a code from about
+ * ten times its width, so 1.5 to 2.5 m away. */
+
+async function poster(key, url) {
+  const ev = EVENTS[key];
+  const t = THEMES[key];
+  const W = 2970;
+  const H = 4200;
+  const x = 260;
+  const mid = W / 2;
+  const [first, second] = ev.names;
+
+  const eyebrow = text(fonts.sansMedium, ev.eyebrow, { x, y: 470, size: 58, tracking: 0.24, upper: true });
+  const name1 = text(fonts.display, first, { x, y: 720, size: 200, tracking: 0.045, upper: true });
+  const name2 = text(fonts.display, second, { x, y: 1100, size: 200, tracking: 0.045, upper: true });
+  const when = text(fonts.sansMedium, `${ev.dateLabel}  ·  ${ev.venue}`, { x, y: 1260, size: 54, tracking: 0.16, upper: true });
+
+  const heading = text(fonts.display, 'Find your table', { x: mid, y: 1760, size: 300, tracking: 0.01, anchor: 'middle' });
+
+  const panel = 1700;
+  const pad = 110;
+  const qrX = mid - panel / 2;
+  const qrY = 1930;
+  const code = qrPath(url, { x: qrX + pad, y: qrY + pad, size: panel - pad * 2 });
+
+  const scan = text(fonts.sans, 'Scan with your phone camera, then type your name.', { x: mid, y: 3860, size: 84, anchor: 'middle' });
+  const usher = text(fonts.sans, 'No smartphone? An usher will help you find your seat.', { x: mid, y: 3990, size: 62, anchor: 'middle' });
+  const link = text(fonts.sans, url.replace(/^https?:\/\//, '').replace(/\/$/, ''), { x: mid, y: H - 110, size: 46, tracking: 0.02, anchor: 'middle' });
+
+  const art = (await petals(key)).replace('<svg ', `<svg x="${W - 1320}" y="-110" width="1580" height="${(1580 * 800) / 600}" `);
+
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="420mm" viewBox="0 0 ${W} ${H}">` +
+    `<rect width="${W}" height="${H}" fill="${t.bg}"/>` +
+    art +
+    `<path d="${eyebrow.d}${when.d}${usher.d}${link.d}" fill="${t.muted}"/>` +
+    `<path d="${name1.d}${name2.d}${heading.d}${scan.d}" fill="${t.ink}"/>` +
+    placeAnd(mark, { x: x + 150, y: 760, height: 160, fill: t.muted }) +
+    `<rect x="${qrX}" y="${qrY}" width="${panel}" height="${panel}" rx="48" fill="${t.qrLight}"/>` +
+    `<path d="${code.d}" fill="${t.qrDark}" shape-rendering="crispEdges"/>` +
+    `</svg>`
+  );
+}
+
 for (const key of Object.keys(EVENTS)) {
   const url = `${base}${key}/`;
   const theme = THEMES[key];
@@ -121,6 +172,16 @@ for (const key of Object.keys(EVENTS)) {
   await writeFile(path.join(printDir, `${key}-sign.svg`), svg);
   // 105 × 148 mm at 300 dpi = 1240 × 1748 px
   await sharp(Buffer.from(svg), { density: 300 }).resize(1240, 1748).png().toFile(path.join(printDir, `${key}-sign.png`));
+
+  const posterSvg = await poster(key, url);
+  await writeFile(path.join(printDir, `${key}-poster.svg`), posterSvg);
+  // 297 × 420 mm (A3) at 300 dpi = 3508 × 4961 px
+  // (sharp sizes mm-based SVGs so that density 72 gives 300 dpi here.)
+  await sharp(Buffer.from(posterSvg), { density: 72 })
+    .resize(3508, 4961)
+    .withMetadata({ density: 300 })
+    .png({ compressionLevel: 9 })
+    .toFile(path.join(printDir, `${key}-poster.png`));
   console.log(`${key.padEnd(11)} → ${url}`);
 }
 await writeQr('site', base, THEMES.wedding);
