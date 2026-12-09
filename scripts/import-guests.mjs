@@ -208,6 +208,20 @@ export function applyCorrections(guests, corrections = [], eventKey) {
   const notes = [];
   let kept = guests;
   for (const fix of corrections) {
+    if (fix.add) {
+      const name = tidyName(fix.add);
+      const table = String(fix.table);
+      if (kept.some((g) => g.name.toLowerCase() === name.toLowerCase() && String(g.table) === table)) {
+        notes.push(`correction adding "${name}" at table ${table} is already in the spreadsheet; it can be removed`);
+        continue;
+      }
+      // Seat them next to their table-mates, so the JSON still reads table by table.
+      const at = kept.findLastIndex((g) => String(g.table) === table);
+      const guest = { name, ...(fix.party > 1 ? { party: fix.party } : {}), table };
+      kept = at < 0 ? [...kept, guest] : [...kept.slice(0, at + 1), guest, ...kept.slice(at + 1)];
+      notes.push(`corrected: "${name}" added to table ${table} (${fix.why})`);
+      continue;
+    }
     const match = (g) => g.name.toLowerCase() === fix.remove.toLowerCase() && String(g.table) === String(fix.table);
     if (!kept.some(match)) {
       notes.push(`correction for "${fix.remove}" at table ${fix.table} no longer matches; it can be removed`);

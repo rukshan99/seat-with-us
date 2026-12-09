@@ -107,4 +107,18 @@ describe('corrections', () => {
     const fixed = applyCorrections(applyCorrections(guests, [fix], 'wedding'), [fix], 'wedding');
     assert.ok(fixed.notes.some((n) => n.includes('no longer matches')));
   });
+
+  test('adds a guest the spreadsheet is missing, next to their table-mates', () => {
+    const add = { add: 'Ms.Rebecca Jayasundara', table: '35', why: 'late addition' };
+    const fixed = applyCorrections(guests, [add], 'wedding');
+    assert.deepEqual(fixed.map((g) => [g.name, g.table]), [
+      ['Mr. Dhanushka Kumara', '35'],
+      ['Ms. Rebecca Jayasundara', '35'],
+      ['Mr. Dhanushka Kumara', '44'],
+    ]);
+    assert.ok(fixed[1].id, 'the added guest gets an id');
+    const again = applyCorrections(fixed, [add], 'wedding');
+    assert.equal(again.length, 3, 'never added twice');
+    assert.ok(again.notes.some((n) => n.includes('already in the spreadsheet')));
+  });
 });

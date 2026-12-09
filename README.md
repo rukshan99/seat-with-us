@@ -53,6 +53,12 @@ Guests don't need to type the title: "Iraj" finds **Mr. Iraj Gunathilaka**.
 { "remove": "Mr. Dhanushka Kumara", "table": "35", "why": "moved to 44 with Gehan Jayalath" }
 ```
 
+Or a late guest who isn't in the spreadsheet (add `"party": 3` for a family):
+
+```json
+{ "add": "Ms. Rebecca Jayasundara", "table": "25", "why": "late addition" }
+```
+
 Each import prints the corrections it applied, and says when one no longer matches anything (the spreadsheet has caught up), so it can be deleted.
 
 **Planning sheet** (the original guest list): parties under group headings, with `No.`, `Name / Relation`, `Quantity` and `Table No.` columns.
