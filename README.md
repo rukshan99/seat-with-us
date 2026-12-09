@@ -23,7 +23,7 @@ The site reads two generated files, `src/data/wedding.json` and `src/data/homeco
 npm run import-guests -- "/path/to/Wedding_Guest_List.xlsx"
 ```
 
-Each sheet whose name contains **Wedding** or **Homecoming** (for example `Wedding Final Table Arrangement`) updates that event; a file with only one of them leaves the other event as it is. The importer prints a summary and anything worth a second look, for example:
+Sheets whose names contain **Wedding** or **Homecoming** belong to that event. When a workbook has several for one event (a planning list, a draft, the final chart), the importer ignores sheets with no table numbers, prefers the one named **Final**, and otherwise changes nothing and asks you to choose with `--sheet "Sheet name"`. An event with no usable sheet is left as it is. The importer prints a summary and anything worth a second look, for example:
 
 ```
 wedding  414 parties, 433 guests, 414 with a table (from "Wedding Final Table Arrangement", seating chart)
@@ -46,6 +46,14 @@ Check the result locally (see below), then commit and push the JSON. The site up
 | The same name at two tables | Both published; the guest sees both and chooses. Printed as a warning |
 
 Guests don't need to type the title: "Iraj" finds **Mr. Iraj Gunathilaka**.
+
+**Fixes the spreadsheet doesn't have yet** go in [`scripts/guest-corrections.json`](scripts/guest-corrections.json), so they survive the next import. For example, a guest listed at two tables:
+
+```json
+{ "remove": "Mr. Dhanushka Kumara", "table": "35", "why": "moved to 44 with Gehan Jayalath" }
+```
+
+Each import prints the corrections it applied, and says when one no longer matches anything (the spreadsheet has caught up), so it can be deleted.
 
 **Planning sheet** (the original guest list): parties under group headings, with `No.`, `Name / Relation`, `Quantity` and `Table No.` columns.
 

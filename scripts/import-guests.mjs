@@ -28,7 +28,7 @@
  * Only the name, bracketed hint, party size and table are written.
  */
 import readXlsxFile from 'read-excel-file/node';
-import { writeFile, mkdir } from 'node:fs/promises';
+import { writeFile, mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -196,33 +196,134 @@ export function parseSheet(rows, eventKey) {
   return guests;
 }
 
+/**
+ * Apply confirmed fixes from scripts/guest-corrections.json that the spreadsheet
+ * doesn't have yet, e.g. a guest listed at two tables:
+ *   { "remove": "Mr. Dhanushka Kumara", "table": "35", "why": "moved to 44" }
+ * Ids are recomputed so a remaining entry gets its plain id. A correction that
+ * no longer matches anything is reported, so it can be deleted once the
+ * spreadsheet itself is fixed.
+ */
+export function applyCorrections(guests, corrections = [], eventKey) {
+  const notes = [];
+  let kept = guests;
+  for (const fix of corrections) {
+    const match = (g) => g.name.toLowerCase() === fix.remove.toLowerCase() && String(g.table) === String(fix.table);
+    if (!kept.some(match)) {
+      notes.push(`correction for "${fix.remove}" at table ${fix.table} no longer matches; it can be removed`);
+      continue;
+    }
+    kept = kept.filter((g) => !match(g));
+    notes.push(`corrected: "${fix.remove}" removed from table ${fix.table} (${fix.why})`);
+  }
+  const names = new Map();
+  for (const g of kept) names.set(g.name.toLowerCase(), [...(names.get(g.name.toLowerCase()) ?? []), g.table]);
+  const stillDouble = (note) => {
+    const m = note.match(/^"(.+)" is listed at tables /);
+    return !m || (names.get(m[1].toLowerCase()) ?? []).length > 1;
+  };
+  const seen = new Map();
+  const result = kept.map((g) => {
+    let id = stableId(eventKey, g.name);
+    const n = (seen.get(id) ?? 0) + 1;
+    seen.set(id, n);
+    if (n > 1) id = `${id}-${n}`;
+    return { ...g, id };
+  });
+  // Keep the key order of the published JSON: id first.
+  const ordered = result.map(({ id, ...rest }) => ({ id, ...rest }));
+  ordered.notes = [...(guests.notes ?? []).filter(stillDouble), ...notes];
+  return ordered;
+}
+
+/**
+ * A workbook can hold several sheets for one event (drafts, a planning list, the
+ * final chart). Pick one on purpose instead of letting the last one win:
+ *   1. a sheet named with --sheet always wins;
+ *   2. otherwise ignore sheets with no guests or no table numbers at all;
+ *   3. if more than one is left, take the one whose name says "final";
+ *   4. if that still doesn't settle it, change nothing and say why.
+ * @param {{ sheet: string, guests: object[] }[]} candidates
+ * @returns {{ use?: object, skipped: string[], error?: string }}
+ */
+export function pickSheet(candidates, forced = []) {
+  const named = candidates.filter((c) => forced.some((f) => f.toLowerCase() === c.sheet.toLowerCase()));
+  if (named.length === 1) return { use: named[0], skipped: [] };
+  if (named.length > 1) return { skipped: [], error: 'more than one --sheet given for this event' };
+
+  const skipped = [];
+  const usable = candidates.filter((c) => {
+    const seated = c.guests.filter((g) => g.table).length;
+    if (!c.guests.length) skipped.push(`"${c.sheet}" (no guests)`);
+    else if (!seated) skipped.push(`"${c.sheet}" (no table numbers yet)`);
+    return seated > 0;
+  });
+  if (usable.length === 1) return { use: usable[0], skipped };
+  if (!usable.length) return { skipped, error: 'no sheet with table numbers, so it is left unchanged' };
+  const final = usable.filter((c) => /\bfinal\b/i.test(c.sheet));
+  if (final.length === 1) {
+    for (const c of usable) if (c !== final[0]) skipped.push(`"${c.sheet}" (not the final arrangement)`);
+    return { use: final[0], skipped };
+  }
+  const names = usable.map((c) => `"${c.sheet}"`).join(', ');
+  return { skipped, error: `several sheets could be it (${names}); rerun with --sheet "<name>". Left unchanged` };
+}
+
 async function main() {
-  const file = process.argv[2];
+  const args = process.argv.slice(2);
+  const forced = [];
+  const files = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--sheet') forced.push(args[++i] ?? '');
+    else if (args[i].startsWith('--sheet=')) forced.push(args[i].slice(8));
+    else files.push(args[i]);
+  }
+  const [file] = files;
   if (!file) {
-    console.error('Usage: npm run import-guests -- "/path/to/guest-list.xlsx"');
+    console.error('Usage: npm run import-guests -- "/path/to/guest-list.xlsx" [--sheet "Sheet name"]');
     process.exit(1);
   }
   const sheets = await readXlsxFile(file);
   const outDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src', 'data');
   await mkdir(outDir, { recursive: true });
 
+  const correctionsFile = path.join(path.dirname(fileURLToPath(import.meta.url)), 'guest-corrections.json');
+  const corrections = JSON.parse(await readFile(correctionsFile, 'utf8').catch(() => '{}'));
+
+  const byEvent = new Map(Object.values(SHEETS).map((key) => [key, []]));
   for (const { sheet, data } of sheets) {
     const eventKey = eventForSheet(clean(sheet));
     if (!eventKey) {
-      console.warn(`Skipping sheet "${sheet}" (its name doesn't mention ${Object.keys(SHEETS).join(' or ')})`);
+      console.log(`Ignoring sheet "${sheet}" (its name doesn't mention ${Object.keys(SHEETS).join(' or ')})`);
       continue;
     }
     const chart = isSeatingChart(data);
     const guests = chart ? parseChart(data, eventKey) : parseSheet(data, eventKey);
-    const seated = guests.filter((g) => g.table).length;
-    const json = '[\n' + guests.map((g) => '  ' + JSON.stringify(g)).join(',\n') + '\n]\n';
-    await writeFile(path.join(outDir, `${eventKey}.json`), json);
-    console.log(
-      `${eventKey.padEnd(11)} ${String(guests.length).padStart(4)} parties, ` +
-        `${guests.reduce((s, g) => s + (g.party ?? 1), 0)} guests, ${seated} with a table` +
-        ` (from "${sheet}", ${chart ? 'seating chart' : 'planning sheet'})`,
-    );
-    for (const note of guests.notes ?? []) console.log(`  ! ${note}`);
+    byEvent.get(eventKey).push({ sheet, chart, guests });
+  }
+
+  for (const [eventKey, candidates] of byEvent) {
+    if (!candidates.length) {
+      console.log(`${eventKey.padEnd(11)} no sheet in this file, left unchanged`);
+      continue;
+    }
+    const { use, skipped, error } = pickSheet(candidates, forced);
+    if (error) {
+      console.log(`${eventKey.padEnd(11)} ${error}`);
+    } else {
+      const { sheet, chart } = use;
+      const guests = use.chart ? applyCorrections(use.guests, corrections[eventKey], eventKey) : use.guests;
+      const seated = guests.filter((g) => g.table).length;
+      const json = '[\n' + guests.map((g) => '  ' + JSON.stringify(g)).join(',\n') + '\n]\n';
+      await writeFile(path.join(outDir, `${eventKey}.json`), json);
+      console.log(
+        `${eventKey.padEnd(11)} ${String(guests.length).padStart(4)} parties, ` +
+          `${guests.reduce((sum, g) => sum + (g.party ?? 1), 0)} guests, ${seated} with a table` +
+          ` (from "${sheet}", ${chart ? 'seating chart' : 'planning sheet'})`,
+      );
+      for (const note of guests.notes ?? []) console.log(`  ! ${note}`);
+    }
+    for (const note of skipped) console.log(`  - not used: ${note}`);
   }
 }
 

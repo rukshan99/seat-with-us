@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { tidyName, isSeatingChart, parseChart } from '../scripts/import-guests.mjs';
+import { tidyName, isSeatingChart, parseChart, pickSheet, applyCorrections } from '../scripts/import-guests.mjs';
 
 describe('tidyName', () => {
   test('spaces and punctuates titles consistently', () => {
@@ -61,5 +61,50 @@ describe('seating chart', () => {
       'table 3: 1 name listed but the seat count says 2',
       '"Mr. Kasun Perera" is listed at tables 3 and 4; guests will see both and choose',
     ]);
+  });
+});
+
+describe('choosing a sheet', () => {
+  const seated = [{ name: 'A', table: '1' }];
+  const sheet = (name, guests = seated) => ({ sheet: name, guests });
+
+  test('ignores sheets with no guests or no table numbers', () => {
+    const r = pickSheet([sheet('WEDDING', [{ name: 'A', table: null }]), sheet('Wedding chart'), sheet('Wedding empty', [])]);
+    assert.equal(r.use.sheet, 'Wedding chart');
+    assert.equal(r.skipped.length, 2);
+  });
+
+  test('prefers the final arrangement over drafts', () => {
+    const r = pickSheet([sheet('Wedding - Table Arrangement'), sheet('Wedding Final Table Arrangement')]);
+    assert.equal(r.use.sheet, 'Wedding Final Table Arrangement');
+  });
+
+  test('changes nothing when it cannot tell which sheet is meant', () => {
+    const r = pickSheet([sheet('Wedding v1'), sheet('Wedding v2')]);
+    assert.equal(r.use, undefined);
+    assert.match(r.error, /--sheet/);
+    assert.equal(pickSheet([sheet('Homecoming', [])]).use, undefined);
+  });
+
+  test('--sheet picks a sheet by name', () => {
+    assert.equal(pickSheet([sheet('Wedding v1'), sheet('Wedding v2')], ['wedding v1']).use.sheet, 'Wedding v1');
+  });
+});
+
+describe('corrections', () => {
+  const H = ['Table No', 'Guest Name', null, 'Table No', 'Guest Name', null];
+  const guests = parseChart([H, [35, 'Mr. Dhanushka Kumara', null, 44, 'Mr. Dhanushka Kumara', null]], 'wedding');
+  const fix = { remove: 'Mr. Dhanushka Kumara', table: '35', why: 'moved to 44' };
+
+  test('removes a confirmed duplicate and drops its warning', () => {
+    const fixed = applyCorrections(guests, [fix], 'wedding');
+    assert.deepEqual(fixed.map((g) => g.table), ['44']);
+    assert.ok(!fixed[0].id.includes('-'), 'the remaining entry gets its plain id');
+    assert.ok(!fixed.notes.some((n) => n.includes('listed at tables')));
+  });
+
+  test('reports a correction the spreadsheet no longer needs', () => {
+    const fixed = applyCorrections(applyCorrections(guests, [fix], 'wedding'), [fix], 'wedding');
+    assert.ok(fixed.notes.some((n) => n.includes('no longer matches')));
   });
 });
